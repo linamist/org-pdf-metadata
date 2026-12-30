@@ -1,0 +1,56 @@
+#+TITLE: org-pdf-metadata & mupdf-jump
+
+Manage PDF metadata (Title, Author), hierarchical bookmark outlines, logical page numbering (Roman front matter + Arabic content), and instant MuPDF chapter navigation directly from Emacs Org mode.
+
+* System Dependencies
+Install the required CLI utilities on Linux before loading:
+
+- *Debian / Ubuntu:* ~sudo apt install pdftk-java qpdf mupdf mupdf-tools~
+- *Fedora:* ~sudo dnf install pdftk-java qpdf mupdf~
+- *Arch Linux:* ~sudo pacman -S pdftk qpdf mupdf mupdf-tools~
+
+*(Note: ~qpdf~ 11.0+ is required for ~--json~ and ~--update-from-json~.)*
+
+* Emacs Installation
+** Emacs 29+ (Built-in ~use-package~ + ~:vc~)
+#+begin_src emacs-lisp
+(use-package mupdf-jump
+  :vc (:url "https://github.com"
+       :rev :newest)
+  :bind ("C-c j" . my/mupdf-jump-global))
+
+(use-package org-pdf-metadata
+  :after mupdf-jump
+  :commands (org-pdf-metadata-mode
+             my/org-subtree-apply-pdf-metadata
+             my/org-buffer-apply-all-pdf-metadata
+             my/org-import-pdf-bookmarks
+             my/org-subtree-open-pdf
+             my/org-subtree-restore-pdf-backup))
+#+end_src
+
+** Local Directory (~load-path~)
+#+begin_src emacs-lisp
+(add-to-list 'load-path "~/src/org-pdf-metadata")
+(require 'mupdf-jump)
+(require 'org-pdf-metadata)
+(global-set-key (kbd "C-c j") #'my/mupdf-jump-global)
+#+end_src
+
+* Usage & Keybindings
+Enable ~org-pdf-metadata-mode~ automatically in Org PDF collection files via a file-local variable footer:
+
+#+begin_example
+# Local Variables:
+# eval: (org-pdf-metadata-mode 1)
+# End:
+#+end_example
+
+| Keybinding | Command | Description |
+|------------+---------+-------------|
+| ~C-c m s~ | ~my/org-subtree-apply-pdf-metadata~ | Apply metadata, TOC, and page labels for book at point (~C-u~ re-prompts) |
+| ~C-c m b~ | ~my/org-buffer-apply-all-pdf-metadata~ | Batch-update all books in buffer (or active region) |
+| ~C-c m i~ | ~my/org-import-pdf-bookmarks~ | Import existing PDF bookmarks into an Org subtree |
+| ~C-c m o~ | ~my/org-subtree-open-pdf~ | Open book in MuPDF with chapter at point pre-selected |
+| ~C-c m r~ | ~my/org-subtree-restore-pdf-backup~ | Restore target PDF from its ~.bak~ backup |
+| ~C-c j~ | ~my/mupdf-jump-global~ | Global PDF file & bookmark jumper |
