@@ -5,9 +5,9 @@ Manage PDF metadata (Title, Author), hierarchical bookmark outlines, logical pag
 * System Dependencies
 Install the required CLI utilities on Linux before loading:
 
-- *Debian / Ubuntu:* ~sudo apt install pdftk-java qpdf mupdf mupdf-tools~
-- *Fedora:* ~sudo dnf install pdftk-java qpdf mupdf~
-- *Arch Linux:* ~sudo pacman -S pdftk qpdf mupdf mupdf-tools~
+- *Debian / Ubuntu:* ~sudo apt install pdftk-java qpdf mupdf mupdf-tools img2pdf poppler-utils webp~
+- *Fedora:* ~sudo dnf install pdftk-java qpdf mupdf python3-img2pdf poppler-utils libwebp-tools~
+- *Arch Linux:* ~sudo pacman -S pdftk qpdf mupdf mupdf-tools img2pdf poppler libwebp-utils~
 
 *(Note: ~qpdf~ 11.0+ is required for ~--json~ and ~--update-from-json~.)*
 

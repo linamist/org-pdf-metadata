@@ -17,6 +17,12 @@
 ;;   - `qpdf' (version 11.0+ required for `--json' and `--update-from-json'):
 ;;     Injects logical `/PageLabels' (such as Roman numerals `i, ii' for
 ;;     front matter followed by Arabic numerals `1, 2' for main content).
+
+;;   Optional cover-creation tools, used by `my/org-subtree-add-pdf-cover' (tested on listed versions):
+;;   - `img2pdf' (version 0.5+):
+;;     Produces a PDF file from a list of raster images.
+;;   - `pdfinfo' (`poppler-utils' version 24+): Gets information of PDF documents
+;;   - `dwebp' (`webp' version 1.3.2+): Decodes WebP image files to PNG format
 ;;
 ;; Commands:
 ;;   - `my/org-subtree-apply-pdf-metadata':
@@ -448,6 +454,120 @@ otherwise processes the entire Org buffer."
           (copy-file backup-path pdf-path t t)
           (message "Restored %s from backup." (file-name-nondirectory pdf-path)))))))
 
+(defun my/pdf--get-page-size-pts (pdf-path)
+  "Return the first page dimensions of PDF-PATH as \"WIDTHptxHEIGHTpt\"."
+  (unless (executable-find "pdfinfo")
+    (user-error "pdfinfo executable not found in PATH (install poppler-utils)"))
+  (let ((info (shell-command-to-string
+               (format "pdfinfo %s" (shell-quote-argument pdf-path)))))
+    (if (string-match "Page size:[ \t]+\\([0-9.]+\\)[ \t]+x[ \t]+\\([0-9.]+\\)[ \t]+pts" info)
+        (format "%sptx%spt" (match-string 1 info) (match-string 2 info))
+      (error "Could not determine page size from pdfinfo for %s" pdf-path))))
+
+(defun my/pdf--shift-page-labels-for-cover (label-spec)
+  "Prepend `0:r' and increment existing physical page indices in LABEL-SPEC by 1."
+  (if (or (null label-spec) (string-empty-p (string-trim label-spec)))
+      "0:r, 1:D:1"
+    (let* ((rules (split-string label-spec "," t "[ \t\n\r]+"))
+           (shifted
+            (mapcar (lambda (rule)
+                      (let* ((parts (split-string rule ":" t "[ \t]+"))
+                             (idx   (1+ (string-to-number (nth 0 parts))))
+                             (rest  (cdr parts)))
+                        (mapconcat #'identity (cons (number-to-string idx) rest) ":")))
+                    rules)))
+      (concat "0:r, " (mapconcat #'identity shifted ", ")))))
+
+(defun my/pdf--find-default-cover (pdf-path)
+  "Look for a single `cover.{webp,png,jpg,jpeg}' file in PDF-PATH's directory.
+Returns the full path if exactly one match is found, otherwise nil."
+  (let* ((dir (file-name-directory pdf-path))
+         (matches (directory-files dir t "\\`cover\\.\\(webp\\|png\\|jpe?g\\)\\'" t)))
+    (when (= (length matches) 1)
+      (car matches))))
+
+;;;###autoload
+(defun my/org-subtree-add-pdf-cover (&optional force-prompt)
+  "Prepend a cover image (WebP, PNG, or JPEG) as page 1 of the subtree's PDF.
+Automatically uses `cover.{webp,png,jpg,jpeg}' in the target PDF's directory
+when present; otherwise prompts for an image file (or with prefix argument
+FORCE-PROMPT).  Matches the PDF's exact page dimensions via `img2pdf',
+backs up the original PDF, increments `:PDF_SHIFT:' by 1, updates
+`:PDF_PAGE_LABELS:', and re-applies bookmarks and metadata."
+  (interactive "P")
+  (unless (derived-mode-p 'org-mode)
+    (user-error "Must be run inside an Org buffer"))
+  (unless (executable-find "img2pdf")
+    (user-error "img2pdf executable not found in PATH"))
+  (unless (executable-find "qpdf")
+    (user-error "qpdf executable not found in PATH"))
+
+  (save-excursion
+    (my/pdf--goto-book-root)
+    (let ((pdf-file (org-entry-get nil "PDF_FILE" t)))
+      (unless pdf-file
+        (user-error "No :PDF_FILE: property found for this subtree"))
+      (let* ((pdf-path    (expand-file-name pdf-file))
+             (pdf-dir     (file-name-directory pdf-path))
+             (auto-cover  (unless force-prompt (my/pdf--find-default-cover pdf-path)))
+             (img-path    (expand-file-name
+                           (or auto-cover
+                               (read-file-name "Cover image file (WebP/PNG/JPG): "
+                                               pdf-dir nil t nil
+                                               (lambda (f)
+                                                 (or (file-directory-p f)
+                                                     (string-match-p "\\.\\(webp\\|png\\|jpe?g\\)\\'" f)))))))
+             (is-webp     (string-match-p "\\.webp\\'" img-path))
+             (tmp-cover   (make-temp-file "pdf-cover-" nil ".pdf"))
+             (tmp-merged  (make-temp-file "pdf-merged-" nil ".pdf"))
+             (tmp-png     (when is-webp (make-temp-file "pdf-cover-" nil ".png"))))
+        (when (and is-webp (not (executable-find "dwebp")))
+          (user-error "dwebp executable not found in PATH (install webp)"))
+        (unwind-protect
+            (progn
+              (message "Adding cover from %s..." (file-name-nondirectory img-path))
+              (redisplay t)
+
+              ;; 1. Convert image to a single-page PDF matching target dimensions
+              (let ((page-size  (my/pdf--get-page-size-pts pdf-path))
+                    (img-source img-path))
+                (when is-webp
+                  (unless (zerop (call-process "dwebp" nil nil nil
+                                               img-path "-o" tmp-png))
+                    (error "dwebp failed to decode %s" img-path))
+                  (setq img-source tmp-png))
+                (unless (zerop (call-process "img2pdf" nil nil nil
+                                             "--pagesize" page-size
+                                             "-o" tmp-cover
+                                             img-source))
+                  (error "img2pdf failed to create cover PDF from %s" img-source)))
+
+              ;; 2. Prepend cover onto target PDF
+              (unless (zerop (call-process "qpdf" nil nil nil
+                                           "--empty" "--pages"
+                                           tmp-cover pdf-path
+                                           "--" tmp-merged))
+                (error "qpdf failed to prepend cover to %s" pdf-path))
+
+              ;; 3. Back up pristine PDF and replace with cover-prepended PDF
+              (my/pdf--maybe-backup pdf-path)
+              (rename-file tmp-merged pdf-path t)
+
+              ;; 4. Increment :PDF_SHIFT: and update :PDF_PAGE_LABELS: in Org drawer
+              (let* ((cur-shift  (string-to-number (or (org-entry-get nil "PDF_SHIFT" t) "0")))
+                     (new-shift  (1+ cur-shift))
+                     (cur-labels (org-entry-get nil "PDF_PAGE_LABELS" t))
+                     (new-labels (my/pdf--shift-page-labels-for-cover cur-labels)))
+                (org-set-property "PDF_SHIFT" (number-to-string new-shift))
+                (org-set-property "PDF_PAGE_LABELS" new-labels))
+
+              ;; 5. Re-apply metadata, shifted bookmarks, and updated page labels
+              (my/org-subtree-apply-pdf-metadata))
+
+          (when (file-exists-p tmp-cover)  (delete-file tmp-cover))
+          (when (file-exists-p tmp-merged) (delete-file tmp-merged))
+          (when (and tmp-png (file-exists-p tmp-png)) (delete-file tmp-png)))))))
+
 (defvar org-pdf-metadata-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "C-c m s") #'my/org-subtree-apply-pdf-metadata)
@@ -455,6 +575,8 @@ otherwise processes the entire Org buffer."
     (define-key map (kbd "C-c m o") #'my/org-subtree-open-pdf)
     (define-key map (kbd "C-c m i") #'my/org-import-pdf-bookmarks)
     (define-key map (kbd "C-c m r") #'my/org-subtree-restore-pdf-backup)
+    (define-key map (kbd "C-c m c") #'my/org-subtree-add-pdf-cover)
+
     map)
   "Keymap for `org-pdf-metadata-mode'.")
 
@@ -472,14 +594,3 @@ otherwise processes the entire Org buffer."
 
 (provide 'org-pdf-metadata)
 ;;; org-pdf-metadata.el ends here
-
-
-
-;; ### How the Batch Command Works
-;; * **Targeted search (`PDF_FILE={.+}`):** `org-map-entries` jumps exclusively to headings that have a non-empty `:PDF_FILE:` property, ignoring collection headers and child chapters.
-;; * **Region-aware:** If you select a specific collection subtree (`C-c @`) and run `M-x my/org-buffer-apply-all-pdf-metadata`, it updates only the books inside that selection; with no active region, it updates every book in the file.
-;; * **Fault-tolerant:** Wrapped in `condition-case`, so if one PDF in a 20-book collection has a missing file path or a typo, it logs the error for that book and finishes updating the other 19.
-
-;; <FollowUp>
-;; Your `org-pdf-metadata.el` library is ready to go! Would you like to add **keybindings** for these two commands in `org-mode-map` or configure an **automatic backup (`file.pdf~`)** before overwriting PDFs?
-;; </FollowUp>
