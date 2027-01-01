@@ -66,6 +66,8 @@
 ;;;###autoload
 (defun my/org-subtree-open-pdf ()
   "Open the current subtree's `:PDF_FILE:' using `my/mupdf-jump-global'.
+If `:PDF_FILE:' is unset or the target file does not exist, prompt for a
+PDF file, save it to `:PDF_FILE:' on the book root heading, and open it.
 If point is on a chapter heading with a trailing page number, pre-select
 that chapter in the completion list."
   (interactive)
@@ -78,13 +80,22 @@ that chapter in the completion list."
                           (match-string 1 raw-here))))
     (save-excursion
       (my/pdf--goto-book-root)
-      (let ((pdf-file (org-entry-get nil "PDF_FILE" t)))
-        (unless pdf-file
-          (user-error "No :PDF_FILE: property found for this subtree"))
-        (let ((pdf-path (expand-file-name pdf-file)))
-          (unless (file-exists-p pdf-path)
-            (user-error "Target PDF does not exist: %s" pdf-path))
-          (my/mupdf-jump-global pdf-path chapter-title))))))
+      (let* ((prop-file (org-entry-get nil "PDF_FILE" t))
+             (pdf-path
+              (if (and prop-file (file-exists-p (expand-file-name prop-file)))
+                  (expand-file-name prop-file)
+                (let ((chosen (read-file-name
+                               (if prop-file
+                                   (format "PDF not found (%s); select PDF file: " prop-file)
+                                 "Target PDF file: ")
+                               (when prop-file (file-name-directory prop-file))
+                               nil t nil
+                               (lambda (f)
+                                 (or (file-directory-p f)
+                                     (string-suffix-p ".pdf" f t))))))
+                  (org-set-property "PDF_FILE" chosen)
+                  (expand-file-name chosen)))))
+        (my/mupdf-jump-global pdf-path chapter-title)))))
 
 (defun my/pdf--parse-page-labels (spec)
   "Convert a shorthand string SPEC like \"0:r, 1:D:1\" into a PDF /Nums vector."
@@ -590,6 +601,17 @@ backs up the original PDF, increments `:PDF_SHIFT:' by 1, updates
   (unless (derived-mode-p 'org-mode)
     (setq org-pdf-metadata-mode nil)
     (user-error "org-pdf-metadata-mode can only be enabled in Org buffers")))
+
+;;;###autoload
+(defun my/org-pdf-metadata-maybe-enable ()
+  "Enable `org-pdf-metadata-mode' when visiting a `*.pdf-metadata.org' file."
+  (when (and buffer-file-name
+             (string-match-p "\\.pdf-metadata\\.org\\'" buffer-file-name)
+             (derived-mode-p 'org-mode))
+    (org-pdf-metadata-mode 1)))
+
+;;;###autoload
+(add-hook 'find-file-hook #'my/org-pdf-metadata-maybe-enable)
 
 
 (provide 'org-pdf-metadata)

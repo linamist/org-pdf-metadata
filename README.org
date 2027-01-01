@@ -46,6 +46,8 @@ Enable ~org-pdf-metadata-mode~ automatically in Org PDF collection files via a f
 # End:
 #+end_example
 
+or just using the ~*.pdf-metadata.org~ filename pattern.
+
 | Keybinding | Command | Description |
 |------------+---------+-------------|
 | ~C-c m s~ | ~my/org-subtree-apply-pdf-metadata~ | Apply metadata, TOC, and page labels for book at point (~C-u~ re-prompts) |
